@@ -246,6 +246,34 @@ fn main() {
         "\n/// The struct holding the vlib_buffer_t metadata fields (layout-dependent, see build.rs).\n\
          pub type vlib_buffer_template_fields_t = {fields_ty};\n"
     ));
+
+    // VPP b5b549dfda37 (2026-11, "build: default to 64-byte cache lines on
+    // aarch64") switched the aarch64 default CLIB_LOG2_CACHE_LINE_BYTES from
+    // 7 to 6, which also re-sizes every cacheline-aligned struct the loader
+    // reads from disk (vlib_plugin_registration_t among them). Hand-written
+    // mirrors in dependent crates cannot feed a runtime const into
+    // repr(align(N)), so publish the detected value as build metadata
+    // (DEP_VPP_LOG2_CACHE_LINE) for their build scripts to turn into
+    // rustc-cfgs.
+    let log2_cache_line: u32 = deduped
+        .lines()
+        .find_map(|l| {
+            let l = l.trim();
+            if !l.starts_with("pub const CLIB_LOG2_CACHE_LINE_BYTES") {
+                return None;
+            }
+            let v = l.split('=').nth(1)?;
+            let digits: String = v
+                .trim()
+                .trim_end_matches(';')
+                .trim()
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            digits.parse::<u32>().ok()
+        })
+        .unwrap_or_else(|| panic!("CLIB_LOG2_CACHE_LINE_BYTES not found in generated bindings"));
+    println!("cargo:log2_cache_line={}", log2_cache_line);
     std::fs::write(out.join("bindings.rs"), deduped).expect("could not write bindings");
 
     // Compile the generated static-fn wrappers + our va_list shims.

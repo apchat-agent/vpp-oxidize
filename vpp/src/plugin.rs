@@ -5,11 +5,15 @@ use core::ffi::c_char;
 
 /// Mirror of `vlib_plugin_registration_t` that can be constructed in a
 /// `const` context (the bindgen type has bitfields, which cannot).
-/// The struct is cacheline-aligned in VPP, and the cacheline size is
-/// per-target (aarch64 VPP uses 128-byte lines); layout is asserted
-/// against the bindgen type at compile time below.
-#[cfg_attr(target_arch = "aarch64", repr(C, align(128)))]
-#[cfg_attr(not(target_arch = "aarch64"), repr(C, align(64)))]
+/// The struct is cacheline-aligned in VPP; the cacheline size follows the
+/// VPP tree this build links against — vpp-sys detects it from the
+/// generated bindings and vpp/build.rs publishes it as the
+/// `cache_line_64`/`cache_line_128` rustc-cfg. VPP b5b549dfda37 (2026-11)
+/// switched the aarch64 default from 128- to 64-byte lines, so the old
+/// per-target_arch guess no longer holds. Layout is asserted against the
+/// bindgen type at compile time below.
+#[cfg_attr(cache_line_128, repr(C, align(128)))]
+#[cfg_attr(not(cache_line_128), repr(C, align(64)))]
 pub struct PluginRegistration {
     /// bit 0: default_disabled, bit 1: deep_bind
     pub flags: u8,
