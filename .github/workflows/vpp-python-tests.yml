@@ -80,9 +80,23 @@ jobs:
           # actions/checkout only fetches a *full* 40-hex sha directly; an
           # abbreviated one is treated as a branch/tag name and the fetch
           # fails. Expand it through the API before handing it over.
-          FULL="$(gh api "repos/FDio/vpp/commits/$SHA" --jq .sha)"
+          # fd.io's gerrit can merge and ship a master package before the
+          # GitHub mirror syncs the commit (seen 2026-11-13: package
+          # 27.02-rc0~452-g46150bc3b MERGED on gerrit, unknown to the
+          # mirror). Retry briefly for API blips; on a real lag, fail
+          # naming the exact package/sha so the cause is readable from
+          # the job page alone.
+          FULL=""
+          for attempt in 1 2 3; do
+            FULL="$(gh api "repos/FDio/vpp/commits/$SHA" --jq .sha 2>/dev/null || true)"
+            if [ -n "$FULL" ]; then
+              break
+            fi
+            sleep 20
+          done
           if [ -z "$FULL" ]; then
-            echo "cannot resolve short sha '$SHA' in FDio/vpp" >&2
+            echo "cannot resolve short sha '$SHA' (from package '$VER') against FDio/vpp: the GitHub mirror does not know this commit after 3 tries." >&2
+            echo "Most likely the fd.io gerrit merge is ahead of the GitHub mirror sync; the source checkout must match the installed binary, so the run cannot proceed. Re-run tomorrow (or once the commit appears in https://github.com/FDio/vpp)." >&2
             exit 1
           fi
           echo "version=$VER" >> "$GITHUB_OUTPUT"
