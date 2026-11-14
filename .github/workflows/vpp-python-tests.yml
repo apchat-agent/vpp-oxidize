@@ -88,8 +88,16 @@ jobs:
           # the job page alone.
           FULL=""
           for attempt in 1 2 3; do
+            # gh api prints the API error body on stdout (a mirror miss is a
+            # 422 "No commit found" JSON) and exits nonzero; 2>/dev/null only
+            # silences stderr and `|| true` would keep that JSON as $FULL and
+            # poison the checkout ref (seen 2026-11-14: refspec became the
+            # error body, exit 128 instead of the intended diagnostic).
+            # Accept only a full 40-hex sha.
             FULL="$(gh api "repos/FDio/vpp/commits/$SHA" --jq .sha 2>/dev/null || true)"
-            if [ -n "$FULL" ]; then
+            if ! echo "$FULL" | grep -qE '^[0-9a-f]{40}$'; then
+              FULL=""
+            else
               break
             fi
             sleep 20
