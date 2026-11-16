@@ -11,6 +11,12 @@
 #    TEST_PLUGIN_PATH_ARGS make hooks, which test/Makefile references
 #    but leaves for the caller) and the EXTERN_APIDIR variable for the
 #    installed .api.json files
+#  - the source is resolved against fd.io's OWN git (git.fd.io/vpp),
+#    not the GitHub mirror: gerrit merges and ships a master package
+#    long before the mirror syncs it, and the mirror then ran ~3 weeks
+#    stale (2026-11-16: mirror master tip 10-23 while daily packages
+#    referenced ~493 commits past rc0 — resolve-against-mirror +
+#    "re-run tomorrow" failed 3 days running)
 #  - "make -C test test" (not top-level "make test") skips the
 #    vpp-install build step but still builds the test venv itself
 
@@ -66,10 +72,8 @@ jobs:
           sudo apt-get install -y vpp vpp-dev vpp-plugin-core vpp-plugin-devtools \
             libvppinfra libvppinfra-dev python3-vpp-api
 
-      - name: Derive VPP source commit from the package version
+      - name: Derive + checkout matching VPP source (test framework only)
         id: vppver
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           VER="$(dpkg-query -W -f='${Version}' vpp)"
           SHA="$(echo "$VER" | sed -n 's/.*-g\([0-9a-f]\{7,\}\).*/\1/p')"
@@ -77,48 +81,53 @@ jobs:
             echo "cannot extract git sha from package version '$VER'" >&2
             exit 1
           fi
-          # actions/checkout only fetches a *full* 40-hex sha directly; an
-          # abbreviated one is treated as a branch/tag name and the fetch
-          # fails. Expand it through the API before handing it over.
-          # fd.io's gerrit can merge and ship a master package before the
-          # GitHub mirror syncs the commit (seen 2026-11-13: package
-          # 27.02-rc0~452-g46150bc3b MERGED on gerrit, unknown to the
-          # mirror). Retry briefly for API blips; on a real lag, fail
-          # naming the exact package/sha so the cause is readable from
-          # the job page alone.
+          # The packaged commit embeds a short sha; expand it and check out
+          # exactly that source so the test framework matches the installed
+          # binary. Resolved against fd.io's own git (git.fd.io/vpp): the
+          # commit is always there (gerrit merged it before shipping the
+          # package), while the GitHub mirror can lag days-to-weeks (seen
+          # 2026-11-13/14; mirror went properly stale 2026-10-23..11-16,
+          # failing 3 daily runs in a row). No API in the loop: fetch
+          # fd.io's master history and let git expand the short sha
+          # locally. git.fd.io ignores --filter ("filtering not
+          # recognized by server", verified 2026-11-16), so use plain
+          # fetches: depth=1000 first (~3 s), full --unshallow fallback
+          # (~9 s, 162 MB). Retry for network blips; fail naming the
+          # exact package/sha so the cause is readable from the job
+          # page alone.
           FULL=""
           for attempt in 1 2 3; do
-            # gh api prints the API error body on stdout (a mirror miss is a
-            # 422 "No commit found" JSON) and exits nonzero; 2>/dev/null only
-            # silences stderr and `|| true` would keep that JSON as $FULL and
-            # poison the checkout ref (seen 2026-11-14: refspec became the
-            # error body, exit 128 instead of the intended diagnostic).
-            # Accept only a full 40-hex sha.
-            FULL="$(gh api "repos/FDio/vpp/commits/$SHA" --jq .sha 2>/dev/null || true)"
+            rm -rf vpp && git init -q vpp
+            git -C vpp remote add origin https://git.fd.io/vpp
+            git -C vpp fetch -q --depth=1000 origin master 2>/tmp/vpp-fetch.err \
+              && FULL="$(git -C vpp rev-parse --verify -q "$SHA^{commit}" || true)"
             if ! echo "$FULL" | grep -qE '^[0-9a-f]{40}$'; then
-              FULL=""
-            else
+              # shallow fetch missed (commit older than depth) or the
+              # shallow fetch itself failed — get full history and retry
+              if [ -f vpp/.git/shallow ]; then
+                git -C vpp fetch -q --unshallow origin master 2>>/tmp/vpp-fetch.err
+              else
+                git -C vpp fetch -q origin master 2>>/tmp/vpp-fetch.err
+              fi
+              FULL="$(git -C vpp rev-parse --verify -q "$SHA^{commit}" || true)"
+            fi
+            if echo "$FULL" | grep -qE '^[0-9a-f]{40}$'; then
               break
             fi
+            FULL=""
             sleep 20
           done
           if [ -z "$FULL" ]; then
-            echo "cannot resolve short sha '$SHA' (from package '$VER') against FDio/vpp: the GitHub mirror does not know this commit after 3 tries." >&2
-            echo "Most likely the fd.io gerrit merge is ahead of the GitHub mirror sync; the source checkout must match the installed binary, so the run cannot proceed. Re-run tomorrow (or once the commit appears in https://github.com/FDio/vpp)." >&2
+            echo "cannot resolve short sha '$SHA' (from package '$VER') against git.fd.io/vpp master after 3 tries." >&2
+            echo "fd.io's own git should always carry the packaged commit (gerrit merged it before shipping); a miss means the fetch itself failed — see the git errors in the step log above." >&2
             exit 1
           fi
+          git -C vpp checkout -q --detach "$FULL"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "sha=$FULL" >> "$GITHUB_OUTPUT"
           echo "### VPP under test (${{ matrix.arch }})" >> "$GITHUB_STEP_SUMMARY"
-          echo "package \`$VER\` -> source \`$FULL\`, python filter \`$TEST_FILTER\`" \
+          echo "package \`$VER\` -> source \`$FULL\` (git.fd.io), python filter \`$TEST_FILTER\`" \
             >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Checkout matching VPP source (test framework only)
-        uses: actions/checkout@v4
-        with:
-          repository: FDio/vpp
-          ref: ${{ steps.vppver.outputs.sha }}
-          path: vpp
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
