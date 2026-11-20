@@ -83,50 +83,66 @@ jobs:
           fi
           # The packaged commit embeds a short sha; expand it and check out
           # exactly that source so the test framework matches the installed
-          # binary. Resolved against fd.io's own git (git.fd.io/vpp): the
-          # commit is always there (gerrit merged it before shipping the
-          # package), while the GitHub mirror can lag days-to-weeks (seen
-          # 2026-11-13/14; mirror went properly stale 2026-10-23..11-16,
-          # failing 3 daily runs in a row). No API in the loop: fetch
-          # fd.io's master history and let git expand the short sha
-          # locally. git.fd.io ignores --filter ("filtering not
-          # recognized by server", verified 2026-11-16), so use plain
-          # fetches: depth=1000 first (~3 s), full --unshallow fallback
-          # (~9 s, 162 MB). Retry for network blips; fail naming the
-          # exact package/sha so the cause is readable from the job
-          # page alone.
-          FULL=""
-          for attempt in 1 2 3; do
-            rm -rf vpp && git init -q vpp
-            git -C vpp remote add origin https://git.fd.io/vpp
-            git -C vpp fetch -q --depth=1000 origin master 2>/tmp/vpp-fetch.err \
-              && FULL="$(git -C vpp rev-parse --verify -q "$SHA^{commit}" || true)"
-            if ! echo "$FULL" | grep -qE '^[0-9a-f]{40}$'; then
-              # shallow fetch missed (commit older than depth) or the
-              # shallow fetch itself failed — get full history and retry
-              if [ -f vpp/.git/shallow ]; then
-                git -C vpp fetch -q --unshallow origin master 2>>/tmp/vpp-fetch.err
-              else
-                git -C vpp fetch -q origin master 2>>/tmp/vpp-fetch.err
+          # binary. No API in the loop: fetch the master history and let git
+          # expand the short sha locally. git.fd.io ignores --filter
+          # ("filtering not recognized by server", verified 2026-11-16), so
+          # use plain fetches: depth=1000 first (~3 s), full --unshallow
+          # fallback (~9 s, 162 MB).
+          #
+          # TWO resolve paths, tried in order: fd.io primary, GitHub mirror
+          # (FDio/vpp) fallback. Neither source alone covers everything:
+          # fd.io is authoritative but the 11-20 14:22Z run failed 6/6
+          # fetches to it from BOTH runners (commit resolves fine from the
+          # mini), while the mirror had its own 3-week stale window
+          # (2026-10-23..11-16, 3 daily runs lost). Git stderr is kept in
+          # /tmp/vpp-fetch.err and PRINTED on total failure (the 11-20
+          # error message pointed at errors it had swallowed — the cause
+          # was unreadable from the job page).
+          resolve_from() {
+            local url="$1" tries="$2" attempt full
+            for attempt in $(seq "$tries"); do
+              full=""
+              rm -rf vpp && git init -q vpp
+              git -C vpp remote add origin "$url"
+              git -C vpp fetch -q --depth=1000 origin master 2>/tmp/vpp-fetch.err \
+                && full="$(git -C vpp rev-parse --verify -q "$SHA^{commit}" || true)"
+              if ! echo "$full" | grep -qE '^[0-9a-f]{40}$'; then
+                # shallow fetch missed (commit older than depth) or the
+                # shallow fetch itself failed — get full history and retry
+                if [ -f vpp/.git/shallow ]; then
+                  git -C vpp fetch -q --unshallow origin master 2>>/tmp/vpp-fetch.err
+                else
+                  git -C vpp fetch -q origin master 2>>/tmp/vpp-fetch.err
+                fi
+                full="$(git -C vpp rev-parse --verify -q "$SHA^{commit}" || true)"
               fi
-              FULL="$(git -C vpp rev-parse --verify -q "$SHA^{commit}" || true)"
-            fi
-            if echo "$FULL" | grep -qE '^[0-9a-f]{40}$'; then
-              break
-            fi
+              if echo "$full" | grep -qE '^[0-9a-f]{40}$'; then
+                echo "$full"
+                return 0
+              fi
+              sleep 20
+            done
+            return 1
+          }
+          FULL=""
+          SRC=""
+          for url in https://git.fd.io/vpp https://github.com/FDio/vpp; do
+            case "$url" in *git.fd.io*) tries=3 ;; *) tries=2 ;; esac
+            FULL="$(resolve_from "$url" "$tries")" && [ -n "$FULL" ] && SRC="$url" && break
+            echo "resolve against $url failed after $tries tries; trying next source" >&2
             FULL=""
-            sleep 20
           done
           if [ -z "$FULL" ]; then
-            echo "cannot resolve short sha '$SHA' (from package '$VER') against git.fd.io/vpp master after 3 tries." >&2
-            echo "fd.io's own git should always carry the packaged commit (gerrit merged it before shipping); a miss means the fetch itself failed — see the git errors in the step log above." >&2
+            echo "cannot resolve short sha '$SHA' (from package '$VER') against any source." >&2
+            echo "=== git errors from the fetch attempts (/tmp/vpp-fetch.err) ===" >&2
+            cat /tmp/vpp-fetch.err >&2 || true
             exit 1
           fi
           git -C vpp checkout -q --detach "$FULL"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "sha=$FULL" >> "$GITHUB_OUTPUT"
           echo "### VPP under test (${{ matrix.arch }})" >> "$GITHUB_STEP_SUMMARY"
-          echo "package \`$VER\` -> source \`$FULL\` (git.fd.io), python filter \`$TEST_FILTER\`" \
+          echo "package \`$VER\` -> source \`$FULL\` ($SRC), python filter \`$TEST_FILTER\`" \
             >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install Rust toolchain
