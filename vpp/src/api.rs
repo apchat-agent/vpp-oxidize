@@ -22,7 +22,7 @@ use core::ffi::{c_char, c_void, CStr};
 use crate::sys;
 
 /// One message: its resolution string and handler.
-/// `size`/`calc_size` come from the [`api_message!`] helper.
+/// `size` comes from the [`api_message!`] helper.
 pub struct MsgDef {
     /// `"name_crc"` string clients resolve the ID with, e.g.
     /// `c"ttlgate_enable_disable_01234567"`.
@@ -32,11 +32,10 @@ pub struct MsgDef {
     /// occupy an ID (clients resolve them by name+CRC) but are never
     /// dispatched on the server.
     pub handler: Option<unsafe extern "C" fn(*mut c_void)>,
-    /// Wire size of the fixed-size message struct.
+    /// Wire size of the fixed-size message struct. Upstream sizes
+    /// dispatch checks from this alone since the 11-26 2026 descriptor
+    /// refactor removed the per-message `calc_size` callback.
     pub size: usize,
-    /// Returns the expected size given the raw message (dispatch
-    /// drops truncated messages based on this).
-    pub calc_size: unsafe extern "C" fn(*mut c_void) -> sys::uword,
 }
 
 /// Expands to a [`MsgDef`] for a fixed-size `#[repr(C, packed)]`
@@ -58,14 +57,10 @@ macro_rules! api_message {
 #[macro_export]
 macro_rules! __api_message_impl {
     ($name_crc:expr, $ty:ty, $handler:expr) => {{
-        unsafe extern "C" fn __calc_size(_m: *mut core::ffi::c_void) -> $crate::sys::uword {
-            core::mem::size_of::<$ty>() as $crate::sys::uword
-        }
         $crate::api::MsgDef {
             name_crc: $name_crc,
             handler: $handler,
             size: core::mem::size_of::<$ty>(),
-            calc_size: __calc_size,
         }
     }};
 }
@@ -94,7 +89,6 @@ pub unsafe fn register_messages(range_name: &CStr, msgs: &[MsgDef]) -> u16 {
             cfg.id = id as i32;
             cfg.name = m.name_crc.as_ptr() as *mut c_char;
             cfg.handler = handler as *mut c_void;
-            cfg.calc_size = m.calc_size as *mut c_void;
             cfg.size = m.size as i32;
             // no endian/format/json functions: handlers do their own
             // byte swaps (is_autoendian = 0), and the message is not
