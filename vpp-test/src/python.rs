@@ -10,7 +10,8 @@
 //! - `WS_ROOT`/`BR`/`TEST_DIR` make vars (top-level Makefile exports
 //!   that a direct `make -C test` does not get)
 //! - `--vpp`/`--vpp-install-dir`/`--vpp-plugin-dir` injected via the
-//!   PLUGIN_PATH_ARGS / TEST_PLUGIN_PATH_ARGS hooks
+//!   PLUGIN_PATH_ARGS hook (TEST_PLUGIN_PATH_ARGS dropped: upstream
+//!   2771eb9fa removed the VAT loader and its --vpp-test-plugin-dir)
 //! - `EXTERN_APIDIR` for the .api.json files
 //! - PYTHON is deliberately NOT set: an absolute interpreter path
 //!   bypasses the activated test venv and breaks the vpp_papi import.
@@ -106,10 +107,8 @@ pub fn run_attached(filter: &str) {
         .arg(format!("--extern-apidir={}/share/vpp/api", prefix.display()))
         .arg(format!("--vpp={}/bin/vpp", prefix.display()))
         .arg(format!("--vpp-plugin-dir={}/vpp_plugins", libdir.display()))
-        .arg(format!(
-            "--vpp-test-plugin-dir={}/vpp_api_test_plugins",
-            libdir.display()
-        ))
+        // no --vpp-test-plugin-dir: upstream 2771eb9fa removed the VAT
+        // plugin loader (binary-api now serves every plugin's messages)
         .arg(format!("--cpus={cpu}"))
         .arg("--")
         .arg(filter)
@@ -173,10 +172,8 @@ fn run_framework(filter: &str, jobs: usize, extra_args: &[String]) {
         .arg(format!("TEST_JOBS={jobs}"))
         .arg(format!("EXTERN_APIDIR={}/share/vpp/api", prefix.display()))
         .arg(format!("PLUGIN_PATH_ARGS={plugin_path_args}"))
-        .arg(format!(
-            "TEST_PLUGIN_PATH_ARGS=--vpp-test-plugin-dir={}/vpp_api_test_plugins",
-            libdir.display()
-        ))
+        // no TEST_PLUGIN_PATH_ARGS: --vpp-test-plugin-dir removed
+        // upstream (2771eb9fa, VAT loader gone)
         .status()
         .expect("failed to run make -C test");
     assert!(status.success(), "python tests '{filter}' failed");
