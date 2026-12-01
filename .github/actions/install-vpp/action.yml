@@ -1,0 +1,46 @@
+name: Install VPP master packages
+description: >
+  Set up the fdio/master packagecloud repo and install the newest VPP version
+  that exists for EVERY requested package on this architecture. Guards against
+  packagecloud publish skew (e.g. vpp 919 published for arm64 before its
+  matching libvppinfra, 2026-11-30: arm64 drift leg failed with unmet deps
+  while x86_64 passed).
+inputs:
+  packages:
+    description: Space-separated apt package names to install
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        curl -s https://packagecloud.io/install/repositories/fdio/master/script.deb.sh \
+          | sudo bash
+        PKGS="${{ inputs.packages }}"
+
+        # versions of vpp that every requested package also has on this arch
+        COMMON=""
+        for cand in $(apt-cache madison vpp | awk -F'|' '{gsub(/ /,"",$2); print $2}'); do
+          ok=1
+          for p in $PKGS; do
+            apt-cache madison "$p" | grep -qF "| $cand |" || { ok=0; break; }
+          done
+          [ "$ok" = 1 ] && COMMON="$COMMON $cand"
+        done
+
+        V=""
+        for c in $COMMON; do
+          if [ -z "$V" ] || dpkg --compare-versions "$c" gt "$V"; then V="$c"; fi
+        done
+
+        if [ -n "$V" ]; then
+          PIN=""
+          for p in $PKGS; do PIN="$PIN $p=$V"; done
+          echo "VPP set (matched on $(dpkg --print-architecture)):$PIN" | tee -a "$GITHUB_STEP_SUMMARY"
+          sudo apt-get install -y $PIN
+        else
+          # no fully matched set: install unpinned (fails loudly if skew is real)
+          echo "No matched VPP set found on $(dpkg --print-architecture); installing unpinned" | tee -a "$GITHUB_STEP_SUMMARY"
+          sudo apt-get install -y $PKGS
+        fi

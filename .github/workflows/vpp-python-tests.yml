@@ -66,11 +66,10 @@ jobs:
           path: oside
 
       - name: Install VPP master packages from packagecloud
-        run: |
-          curl -s https://packagecloud.io/install/repositories/fdio/master/script.deb.sh \
-            | sudo bash
-          sudo apt-get install -y vpp vpp-dev vpp-plugin-core vpp-plugin-devtools \
-            libvppinfra libvppinfra-dev python3-vpp-api
+        uses: ./vpp-oxidize/.github/actions/install-vpp
+        with:
+          packages: vpp vpp-dev vpp-plugin-core vpp-plugin-devtools libvppinfra libvppinfra-dev python3-vpp-api
+          # newest matched set per arch (guards packagecloud publish skew)
 
       - name: Derive + checkout matching VPP source (test framework only)
         id: vppver

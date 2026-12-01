@@ -49,10 +49,12 @@ jobs:
           path: oside
 
       - name: Install VPP master packages from packagecloud
+        uses: ./vpp-oxidize/.github/actions/install-vpp
+        with:
+          packages: vpp vpp-dev vpp-plugin-core libvppinfra libvppinfra-dev
+
+      - name: Record VPP version in summary
         run: |
-          curl -s https://packagecloud.io/install/repositories/fdio/master/script.deb.sh \
-            | sudo bash
-          sudo apt-get install -y vpp vpp-dev vpp-plugin-core libvppinfra libvppinfra-dev
           echo "### VPP under test (${{ matrix.arch }})" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           dpkg -s vpp | grep -E '^Version' >> "$GITHUB_STEP_SUMMARY"
