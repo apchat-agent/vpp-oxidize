@@ -289,7 +289,21 @@ fn main() {
         .compile("vpp_sys_shims");
 
     println!("cargo:rustc-link-search=native={}", libdir.display());
-    for lib in ["vlib", "vnet", "vppinfra", "svm", "vlibmemory", "vlibapi"] {
+    // Upstream master (~27.02-rc0~929, 2026-11-30) folded libvlibmemory into
+    // libvlib/libvlibapi, leaving behind only a thin libvlibmemoryclient that
+    // does not export the full vl_msg_api_* surface plugins link against.
+    // Link vlibmemory only when the installed VPP still provides it.
+    let memlib = if libdir.join("libvlibmemory.so").exists() {
+        Some("vlibmemory")
+    } else {
+        None
+    };
+    let libs: Vec<&str> = ["vlib", "vnet", "vppinfra", "svm"]
+        .into_iter()
+        .chain(memlib)
+        .chain(["vlibapi"])
+        .collect();
+    for lib in libs {
         println!("cargo:rustc-link-lib=dylib={}", lib);
     }
     // Let tests / dev binaries locate the VPP libs at runtime.
