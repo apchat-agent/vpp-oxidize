@@ -39,11 +39,17 @@ fn rateguard_limits_single_source_burst() {
     );
 
     let errors = vpp.ctl("show errors");
+    // `show errors` gained Name/Unit/Severity columns (27.02-rc0~1580), so the
+    // count is no longer the first token ("dropped 90 unknown error ...");
+    // the first numeric token matches both the old count-first and the new
+    // name-first layouts.
     let drops: u64 = errors
         .lines()
         .find(|l| l.contains("rate limited"))
-        .and_then(|l| l.split_whitespace().next())
-        .and_then(|n| n.parse().ok())
+        .and_then(|l| {
+            l.split_whitespace()
+                .find_map(|t| t.parse::<u64>().ok())
+        })
         .unwrap_or(0);
     assert_eq!(drops, 90, "error counter mismatch:\n{errors}");
 

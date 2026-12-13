@@ -274,6 +274,20 @@ fn main() {
         })
         .unwrap_or_else(|| panic!("CLIB_LOG2_CACHE_LINE_BYTES not found in generated bindings"));
     println!("cargo:log2_cache_line={}", log2_cache_line);
+
+    // 27.02-rc0~1580 (2026-12-13) added `unit` + `name_is_symbol` to
+    // vlib_error_desc_t and wrapped _vlib_node_registration's error_counters
+    // in an anonymous union (with a new `counters` alias). Older trees keep
+    // the plain field and the 4-field desc. rustc-cfgs from THIS build script
+    // reach only vpp-sys itself, so publish as build metadata (DEP_VPP_*)
+    // for dependent crates' build scripts to turn into rustc-cfgs (same
+    // two-hop pattern as log2_cache_line below).
+    if deduped.contains("pub name_is_symbol:") {
+        println!("cargo:error_desc_unit=1");
+    }
+    if deduped.contains("pub union _vlib_node_registration__bindgen_ty_1") {
+        println!("cargo:error_counters_union=1");
+    }
     std::fs::write(out.join("bindings.rs"), deduped).expect("could not write bindings");
 
     // Compile the generated static-fn wrappers + our va_list shims.

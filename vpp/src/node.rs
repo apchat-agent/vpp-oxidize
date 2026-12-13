@@ -79,11 +79,26 @@ pub unsafe fn register_internal_node<const N: usize>(
                         Severity::Warn => sys::vl_counter_severity_e_VL_COUNTER_SEVERITY_WARN,
                         Severity::Info => sys::vl_counter_severity_e_VL_COUNTER_SEVERITY_INFO,
                     },
+                    #[cfg(vpp_error_desc_unit)]
+                    unit: sys::vlib_node_counter_unit_t_VLIB_NODE_COUNTER_UNIT_UNKNOWN,
                     stats_entry_index: 0,
+                    #[cfg(vpp_error_desc_unit)]
+                    name_is_symbol: 0,
                 })
                 .collect();
             r.reg.n_errors = descs.len() as u16;
-            r.reg.error_counters = Box::leak(descs.into_boxed_slice()).as_mut_ptr();
+            // 1580+ wraps the registration's error_counters in an anonymous
+            // union (with a `counters` alias); older trees have the plain
+            // field. Writing a union field is always safe.
+            #[cfg(vpp_error_counters_union)]
+            {
+                r.reg.__bindgen_anon_1.error_counters =
+                    Box::leak(descs.into_boxed_slice()).as_mut_ptr();
+            }
+            #[cfg(not(vpp_error_counters_union))]
+            {
+                r.reg.error_counters = Box::leak(descs.into_boxed_slice()).as_mut_ptr();
+            }
         }
         r.reg.n_next_nodes = N as u16;
         for (i, n) in next_nodes.iter().enumerate() {
